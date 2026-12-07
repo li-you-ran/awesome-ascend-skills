@@ -274,6 +274,7 @@ cp -r awesome-ascend-skills/skills/ops/npu-op-benchmark your-project/.agents/ski
 | [mindspeed-llm-train-profiler](skills/profiling/mindspeed-llm-train-profiler/SKILL.md) | 自动化完成 MindSpeed-LLM 训练 Profiling 数据采集 |
 | [mindspeed-mm-train-profiler](skills/profiling/mindspeed-mm-train-profiler/SKILL.md) | 自动化完成 MindSpeed-MM 多模态训练 Profiling 数据采集 |
 | [pytorch-profiling-collection](skills/profiling/pytorch-profiling-collection/SKILL.md) | 基于 torch_npu.profiler 的通用训练/推理脚本 Profiling 采集（非 MindSpeed 场景） |
+| [vllm-ascend-minmodel](skills/profiling/vllm-ascend-minmodel/SKILL.md) | 单卡最小 vLLM-Ascend 模型构建：不下载权重、按层裁剪、profiling 与 top 算子分析 |
 | [npu-op-benchmark](skills/ops/npu-op-benchmark/SKILL.md) | 昇腾 NPU 算子性能基准测试 |
 
 ### 算子开发与迁移
