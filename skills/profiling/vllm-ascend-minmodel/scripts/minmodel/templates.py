@@ -7,10 +7,16 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+# 仓库内运行/editable 安装走前者；wheel 安装时模板随 data-files 落到 share 目录。
+_TEMPLATE_DIRS = (
+    Path(__file__).resolve().parent.parent / "templates",
+    Path(sys.prefix) / "share" / "vllm-ascend-minmodel" / "templates",
+)
+TEMPLATES_DIR = next((p for p in _TEMPLATE_DIRS if p.is_dir()), _TEMPLATE_DIRS[0])
 
 # 需要从模板中剔除的字段：量化配置会让 dummy 权重走量化 kernel，bf16 画像更稳定。
 _DROP_KEYS = {"quantization_config"}
@@ -170,6 +176,7 @@ def materialize(
     layer_index: Optional[int] = None,
     layer_start: Optional[int] = None,
     dtype: Optional[str] = None,
+    hf_overrides: Optional[Dict[str, Any]] = None,
 ) -> Path:
     """生成只含 config.json 的临时模型目录。"""
     _, cfg = resolve_config(source)

@@ -15,3 +15,7 @@ minmodel = "minmodel.plugin:register"
 [tool.setuptools]
 package-dir = {"" = "scripts"}
 packages = ["minmodel"]
+
+[tool.setuptools.data-files]
+# 内置 config 模板随包安装，供插件模式的 --additional-config '{"minmodel": {"template": ...}}' 使用。
+"share/vllm-ascend-minmodel/templates" = ["scripts/templates/*.json"]

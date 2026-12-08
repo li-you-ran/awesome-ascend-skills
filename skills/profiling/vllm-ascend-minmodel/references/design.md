@@ -59,7 +59,21 @@ A5 版本（vllm-ascend v0.32 / vLLM 0.32）在通用并行初始化之外还有
 5. **多模态只跑文本**：把 `ModelConfig.supports_multimodal_inputs` 置为 False，跳过前端 mm processor（它要求 tokenizer）；但保留 `multimodal_config`，因为模型 `__init__` 仍会读取它。
 6. **layer_types 同步**：多模态 config 的 `layer_types` 在 `text_config` 内，而 `ModelConfig.is_hybrid` 读顶层。裁剪后必须把 `text_config.layer_types` 同步到顶层，否则会把纯 full-attention 层误判为 hybrid。
 
-## 5. 版本适配
+## 5. 插件激活时序
+
+插件分“加载”和“激活”两步，环境变量只负责加载，参数才决定是否生效：
+
+1. **加载**：`pyproject.toml` 注册 `vllm.general_plugins` 入口。vLLM 在 `EngineArgs.__post_init__`、`AsyncEngineArgs.add_cli_args`、worker 初始化等位置调用 `load_general_plugins()`，因此主进程和 worker 进程都会执行 `plugin:register()`；`VLLM_PLUGINS=minmodel` 可做入口白名单。
+2. **激活**：`register()` 只把 `EngineArgs.create_engine_config` 包一层，不读业务参数；只有拉起命令带 `--additional-config '{"minmodel": {...}}'` 时，包装函数才在配置生成前改写 EngineArgs（dummy 权重、按层裁剪、TP/EP、KV 预算），并在配置生成后把 `parallel_config.world_size` 压到 1、关闭多模态前端。
+
+时序要点：
+
+- `additional_config` 是 vLLM 自带的 `VllmConfig.additional_config`；`minmodel` 段取出后立即移除，避免 vllm-ascend 把它当未知键校验。
+- 并行初始化发生在 engine 创建阶段（`create_engine_config` 之后），因此在这一步安装伪造 group 一定早于 `initialize_model_parallel()` / `init_ascend_model_parallel()`。
+- worker 进程不会构造 EngineArgs；激活时把 TP/EP 写回 `VLLM_MINMODEL_*` 环境变量，worker 里的 `register()` 看到后直接安装伪造 group。
+- 不带参数时只多一层无副作用的函数包装，对正常业务零影响。
+
+## 6. 版本适配
 
 vLLM / vLLM-Ascend 迭代很快，工具只依赖稳定接口，并对变化做降级：
 
@@ -68,7 +82,7 @@ vLLM / vLLM-Ascend 迭代很快，工具只依赖稳定接口，并对变化做�
 - **profiler**：优先 `torch_npu.profiler.profile`，失败时回退 `torch.npu.profile`；分析器同时支持 `op_statistic.csv` 与 `kernel_details.csv`。
 - **跑不起来时**：用 `--num-layers 1 --tp 1` 先验证最小链路，再逐步加 `--tp/--ep`，参考 [profiling.md](profiling.md) 的排障表。
 
-## 6. 保真度边界
+## 7. 保真度边界
 
 可以相信：
 

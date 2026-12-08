@@ -118,16 +118,32 @@ python -m minmodel run -m deepseek_v4_pro --num-layers 1 --tp 32 --ep --max-mode
 python -m minmodel run -m /path/to/model_dir --num-layers 1 --profile
 ```
 
-## 作为 vLLM 插件安装（可选）
+## 作为 vLLM 插件使用（不改业务拉起方式）
 
-`pyproject.toml` 提供 `vllm.general_plugins` 入口。安装后设置环境变量即可让普通 vLLM 进程也使用逻辑分片：
+`pyproject.toml` 提供 `vllm.general_plugins` 入口：安装后 vLLM 启动时自动发现并加载；多个插件共存时可用环境变量 `VLLM_PLUGINS=minmodel` 限定只加载本插件。
 
 ```bash
-pip install -e .
-export VLLM_MINMODEL_ENABLE=1
-export VLLM_MINMODEL_TP=8
-export VLLM_MINMODEL_EP=8
+pip install -e .        # 或在 scripts/ 目录下 pip install .
+export VLLM_PLUGINS=minmodel   # 可选：只加载本插件
 ```
+
+插件默认是空操作；只有拉起命令带上 `--additional-config` 的 `minmodel` 段才会生效：
+
+```bash
+# 逻辑 TP=8 / EP=8，按内置模板只建 1 层，dummy 随机权重
+vllm serve Qwen/Qwen3.6-27B \
+  --additional-config '{"minmodel": {"template": "qwen36_27b", "num_layers": 1, "tp": 8, "ep": 8}}'
+```
+
+| `minmodel` 字段 | 作用 |
+|---|---|
+| `tp` / `ep` | 逻辑 TP/EP，`world_size` 自动压到 1 |
+| `template` / `model` | 内置模板名或本地 config 目录（缺省用 `--model`） |
+| `num_layers` / `layer_index` / `layer_start` | 按层裁剪 |
+| `hf_overrides` | 覆盖任意 config 字段 |
+| `max_model_len` / `block_size` / `num_gpu_blocks_override` / `gpu_mem_util` / `max_num_seqs` | KV 与显存预算 |
+
+激活后插件会强制 `load_format=dummy`、`enforce_eager`、单进程执行器，并关闭 MC2/FlashComm；不带该参数时对业务零影响。`python -m minmodel run` 走同一套逻辑分片实现，额外提供空闲卡分配、profiling 采集与 top 算子分析。
 
 ## 相关文档
 

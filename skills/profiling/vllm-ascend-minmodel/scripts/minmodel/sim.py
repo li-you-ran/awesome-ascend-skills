@@ -87,6 +87,8 @@ def run(
     max_model_len: int = 128,
     max_tokens: int = 4,
     profile_dir: Optional[str] = None,
+    block_size: int = 128,
+    gpu_mem_util: float = 0.9,
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     fake_parallel.set_logical(logical)
