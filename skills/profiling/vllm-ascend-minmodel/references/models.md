@@ -99,6 +99,29 @@ TP=8 + EP 的显存约为 TP=1 的 1/7～1/8，与逻辑分片预期一致。
 | DeepSeek V4.1-Flash | Engram 需要 tokenizer，folded index cache 依赖完整层结构，单层/窗口裁剪触发 shape 断言 | 需要完整层结构或专用裁剪适配 |
 | Kimi-K3 | 896 专家在单卡 EP=32 时 `attn_res_fwd` 的 prefix/bank shape 不匹配 | 需要按真实多节点拓扑验证 |
 
-### 修复中
+### 修复中（参数已开放，待空闲卡复跑）
 
-`GLM-5.3-Flash`、`Qwen3.8-Flash-Next`、`Step-5-Preview` 已完成配置兼容修复（linear_attn 层映射、PLE 关闭、`step5_vl → step3p5`），最终复跑因集群被他人任务占满而未完成；可用 `python3 run_validate.py --models glm53_flash,qwen38_flash_next,step5_preview --tp-list 1,8 --profile` 复现。
+`GLM-5.3-Flash`、`Qwen3.8-Flash-Next`、`Step-5-Preview` 已完成配置兼容修复（linear_attn 层映射、PLE 关闭、`step5_vl → step3p5`），复跑命令：
+
+```bash
+python3 run_validate.py --out runs/fixed \
+  --models glm53_flash,qwen38_flash_next,step5_preview --tp-list 1,8 --profile
+```
+
+### 受限模型的拉起参数
+
+这些参数都可以在拉起命令里调整，不需要改代码：
+
+```bash
+# DeepSeek V4-Pro：放大 EP 并压缩 KV block
+python -m minmodel run -m deepseek_v4_pro --num-layers 1 --tp 32 --ep \
+  --max-model-len 32 --block-size 32
+
+# DeepSeek V4.1-Flash：保留 folded index cache 依赖的层窗口
+python -m minmodel run -m deepseek_v41_flash --layer-start 2 --num-layers 2 \
+  --tp 32 --ep --max-model-len 32 --block-size 32
+
+# Kimi-K3：896 专家，放大 EP 并同步 attn_res_block_size
+python -m minmodel run -m kimi_k3 --num-layers 1 --tp 16 --ep \
+  --hf-override attn_res_block_size=6
+```

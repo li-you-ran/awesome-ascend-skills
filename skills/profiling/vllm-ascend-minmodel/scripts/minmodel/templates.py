@@ -212,6 +212,10 @@ def materialize(
 
     if dtype:
         text["dtype"] = dtype
+    for key, value in (hf_overrides or {}).items():
+        text[key] = value
+        if cfg is not text:
+            cfg[key] = value
     # Step-5 的官方 config 使用 step5_vl，vLLM 侧注册名是 step3p5 家族。
     if cfg.get("model_type") in ("step5_vl", "step3p5"):
         cfg["model_type"] = "step3p5"

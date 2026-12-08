@@ -39,7 +39,10 @@ class CardState:
         return set(self.busy) | set(self.reserved)
 
     def free(self, card: int, hbm_threshold_mb: int = 10 * 1024) -> bool:
-        if card in self.busy or card in self.reserved:
+        # 预留（ASCEND_RT_VISIBLE_DEVICES）只作为软提示：对方可能声明了 8 卡
+        # 但实际只用前 4 卡。真正的占用以进程表和 HBM 为准；运行期对方一旦
+        # 启动，monitor 会立即发现并让出。
+        if card in self.busy:
             return False
         return self.hbm_mb.get(card, 0) < hbm_threshold_mb
 

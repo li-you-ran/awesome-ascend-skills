@@ -23,9 +23,7 @@ def _run_one(
     ep: bool,
     profile: bool,
     out: Path,
-    layer_index: int | None = None,
-    num_layers: int | None = None,
-    layer_start: int | None = None,
+    opts: Dict,
 ) -> Dict:
     cmd = [
         sys.executable,
@@ -41,14 +39,29 @@ def _run_one(
         "--poll",
         "30",
     ]
-    if layer_start is not None:
-        cmd += ["--layer-start", str(layer_start), "--num-layers", str(num_layers or 2)]
-    elif layer_index is not None:
-        cmd += ["--layer-index", str(layer_index)]
-    else:
-        cmd += ["--num-layers", str(num_layers or 1)]
-    if ep:
+    if opts.get("ep_size"):
+        cmd += ["--ep-size", str(opts["ep_size"])]
+    elif ep:
         cmd.append("--ep")
+    if opts.get("layer_start") is not None:
+        cmd += [
+            "--layer-start",
+            str(opts["layer_start"]),
+            "--num-layers",
+            str(opts.get("num_layers", 2)),
+        ]
+    elif opts.get("layer_index") is not None:
+        cmd += ["--layer-index", str(opts["layer_index"])]
+    else:
+        cmd += ["--num-layers", str(opts.get("num_layers", 1))]
+    for key, flag in (
+        ("max_model_len", "--max-model-len"),
+        ("block_size", "--block-size"),
+    ):
+        if opts.get(key) is not None:
+            cmd += [flag, str(opts[key])]
+    if opts.get("gpu_mem_util") is not None:
+        cmd += ["--gpu-mem-util", str(opts["gpu_mem_util"])]
     if profile:
         cmd.append("--profile")
     t0 = time.time()
@@ -102,7 +115,46 @@ def main() -> int:
     ap.add_argument("--tp-list", default="1,8")
     ap.add_argument("--layer-index", type=int, default=None, help="默认按模型自动选第一个 MoE 层")
     ap.add_argument("--profile", action="store_true", help="仅对 tp>1 的轮次采集 profiling")
+    ap.add_argument(
+        "--override",
+        action="append",
+        default=[],
+        help="按模型覆盖切分参数，如 kimi_k3:tp=32 或 v41:layer_start=2",
+    )
+    ap.add_argument(
+        "--hf-override",
+        action="append",
+        default=[],
+        help="按模型覆盖 config 字段，如 kimi_k3:attn_res_block_size=6",
+    )
     args = ap.parse_args()
+
+    overrides = {}
+    for item in args.override:
+        model, _, kv = item.partition(":")
+        key, _, raw = kv.partition("=")
+        if not model or not key:
+            raise SystemExit(f"无效 --override: {item}")
+        if raw.isdigit():
+            value = int(raw)
+        else:
+            try:
+                value = float(raw)
+            except ValueError:
+                value = raw
+        overrides.setdefault(model, {})[key] = value
+    for item in args.hf_override:
+        model, _, kv = item.partition(":")
+        key, _, raw = kv.partition("=")
+        if not model or not key:
+            raise SystemExit(f"无效 --hf-override: {item}")
+        if "," in raw:
+            value = [int(x) for x in raw.split(",") if x.strip()]
+        elif raw.isdigit():
+            value = int(raw)
+        else:
+            value = raw
+        overrides.setdefault(model, {}).setdefault("hf_overrides", {})[key] = value
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -114,30 +166,25 @@ def main() -> int:
     rows = []
     for model in models:
         meta = next((t for t in templates.list_templates() if t["name"] == model), {})
-        layer_index = args.layer_index if args.layer_index is not None else _pick_layer_index(model)
-        layer_start = 2 if model == "deepseek_v41_flash" else None
-        num_layers = 2 if layer_start is not None else None
-        # Kimi-K3 真实部署为多节点 EP；单卡上放大 EP 才能放下 896 个专家。
-        model_tps = [32] if model == "kimi_k3" else tps
+        opts = dict(overrides.get(model, {}))
+        if (
+            opts.get("layer_index") is None
+            and opts.get("layer_start") is None
+            and opts.get("num_layers") is None
+        ):
+            opts["layer_index"] = (
+                args.layer_index if args.layer_index is not None else _pick_layer_index(model)
+            )
+        model_tps = [int(opts["tp"])] if opts.get("tp") is not None else tps
         for tp in model_tps:
             is_moe = bool(meta.get("num_experts"))
-            ep = is_moe and tp > 1
+            ep = bool(opts.get("ep_size")) or (is_moe and tp > 1)
             do_profile = args.profile and tp > 1
             print(
-                f"[validate] {model} tp={tp} ep={ep} layer={layer_index} "
-                f"start={layer_start} profile={do_profile}",
+                f"[validate] {model} tp={tp} ep={ep} opts={opts} profile={do_profile}",
                 flush=True,
             )
-            data = _run_one(
-                model,
-                tp,
-                ep,
-                do_profile,
-                out,
-                layer_index=None if layer_start is not None else layer_index,
-                num_layers=num_layers,
-                layer_start=layer_start,
-            )
+            data = _run_one(model, tp, ep, do_profile, out, opts)
             rows.append(data)
             (out / "validation_report.json").write_text(
                 json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8"

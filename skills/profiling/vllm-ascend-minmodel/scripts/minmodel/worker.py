@@ -34,10 +34,11 @@ def main() -> int:
             layer_index=spec.get("layer_index"),
             layer_start=spec.get("layer_start"),
             dtype=spec.get("dtype", "bfloat16"),
+            hf_overrides=spec.get("hf_overrides"),
         )
         logical = LogicalParallel(
             tp=int(spec.get("tp", 1)),
-            ep=int(spec.get("ep", 1)),
+            ep=int(spec.get("ep_size", spec.get("ep", 1))),
             pp=1,
             dp=1,
         )
@@ -49,6 +50,8 @@ def main() -> int:
             max_model_len=int(spec.get("max_model_len", 128)),
             max_tokens=int(spec.get("max_tokens", 4)),
             profile_dir=str(workdir / "profiler") if spec.get("profile") else None,
+            block_size=int(spec.get("block_size", 128)),
+            gpu_mem_util=float(spec.get("gpu_mem_util", 0.9)),
         )
         result["model"] = spec["model"]
         result["visible_card"] = os.environ.get("ASCEND_RT_VISIBLE_DEVICES")

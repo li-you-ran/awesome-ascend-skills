@@ -164,6 +164,24 @@ def _pick_runner(model: str, requested: str) -> str:
     return "v2" if mt == "deepseek_v41" else "v1"
 
 
+def _parse_hf_overrides(items: List[str]) -> dict:
+    out = {}
+    for item in items:
+        key, _, raw = item.partition("=")
+        if not key:
+            continue
+        if "," in raw:
+            out[key] = [int(x) for x in raw.split(",") if x.strip()]
+        elif raw.isdigit():
+            out[key] = int(raw)
+        else:
+            try:
+                out[key] = float(raw)
+            except ValueError:
+                out[key] = raw
+    return out
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     out = Path(args.out or f"minmodel_runs/{args.model.replace('/', '_')}_{int(time.time())}")
     out.mkdir(parents=True, exist_ok=True)
@@ -252,10 +270,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--layer-start", type=int, default=None, help="保留 [start, start+num_layers) 层窗口")
     r.add_argument("--tp", type=int, default=1, help="逻辑张量并行度（单卡模拟）")
     r.add_argument("--ep", action="store_true", help="开启逻辑专家并行（EP=tp）")
+    r.add_argument("--ep-size", type=int, default=None, help="显式指定逻辑 EP 大小，覆盖 --ep")
+    r.add_argument("--block-size", type=int, default=128, help="KV cache block size")
+    r.add_argument("--gpu-mem-util", type=float, default=0.9, help="显存利用率")
     r.add_argument("--max-model-len", type=int, default=128)
     r.add_argument("--max-tokens", type=int, default=4)
     r.add_argument("--profile", action="store_true", help="采集 torch_npu profiling")
     r.add_argument("--runner", choices=["auto", "v1", "v2"], default="auto", help="Model Runner 版本")
+    r.add_argument(
+        "--hf-override",
+        action="append",
+        default=[],
+        help="覆盖 config 字段，如 attn_res_block_size=6 或 compress_ratios=2,2",
+    )
     r.add_argument("--out", default=None)
     r.add_argument("--card", type=int, default=None, help="手动指定物理卡（仍需空闲）")
     r.add_argument("--prefer-block", type=int, default=0, choices=[0, 1], help="优先 0-3 或 4-7 卡块")

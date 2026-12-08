@@ -55,6 +55,35 @@ python -m minmodel run -m qwen36_27b --layer-index 4 --profile
 python -m minmodel analyze minmodel_runs/qwen36_27b_xxx/profiler
 ```
 
+## 切分策略（全部由拉起命令控制）
+
+不写死模型专属策略，按需组合：
+
+| 参数 | 作用 |
+|------|------|
+| `--tp N` | 逻辑 TP 大小（单卡模拟） |
+| `--ep` / `--ep-size N` | 逻辑 EP 大小；`--ep` 表示 EP=TP，`--ep-size` 可单独指定 |
+| `--num-layers N` | 保留前 N 层；0 表示沿用原 config |
+| `--layer-index i` | 只保留第 i 层的层型（按 layer_types / dense-MoE 表选择） |
+| `--layer-start s` | 保留 `[s, s+num_layers)` 层窗口，适合依赖固定层结构的模型 |
+| `--block-size N` | KV cache block size |
+| `--max-model-len N` / `--gpu-mem-util F` | KV 长度与显存预算 |
+| `--runner v1/v2/auto` | Model Runner 版本 |
+| `--hf-override key=value` | 直接覆盖 config 字段，如 `attn_res_block_size=6`、`compress_ratios=2,2` |
+
+示例：
+
+```bash
+# Kimi-K3：单卡放下 896 专家，放大 EP
+python -m minmodel run -m kimi_k3 --num-layers 1 --tp 32 --ep
+
+# V4.1：保留依赖 folded index cache 的层窗口
+python -m minmodel run -m deepseek_v41_flash --layer-start 2 --num-layers 2 --tp 32 --ep
+
+# V4-Pro：KV 预算不足时降低 max-model-len / 放大 EP
+python -m minmodel run -m deepseek_v4_pro --num-layers 1 --tp 32 --ep --max-model-len 32 --block-size 32
+```
+
 ## 工作原理
 
 1. **不下载权重**：vLLM `load_format=dummy` 用随机值初始化全部参数。
