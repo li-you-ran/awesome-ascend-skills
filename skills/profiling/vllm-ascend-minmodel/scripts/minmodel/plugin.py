@@ -8,12 +8,14 @@
     vllm serve Qwen/Qwen3.6-27B \
       --additional-config '{"minmodel": {"tp": 8, "ep": 8, "num_layers": 1}}'
 
-不带该参数时，插件只做一次无害的方法替换，完全不改写任何配置，不影响正常业务。
+参数随 ``VllmConfig.additional_config`` 一起传入 worker 进程，worker 里按同一段配置
+自行安装伪造并行域，不依赖额外的环境变量通道。不带该参数时插件对业务零影响。
 """
 from __future__ import annotations
 
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -36,16 +38,21 @@ _SIM_ADDITIONAL_CONFIG = {
 _ACTIVE = False
 
 
-def _env_active() -> bool:
-    return os.getenv("VLLM_MINMODEL_ENABLE") == "1"
+def _spec_from(additional_config: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(additional_config, dict):
+        return None
+    spec = additional_config.get(_SPEC_KEY)
+    if spec is None:
+        return None
+    if not isinstance(spec, dict):
+        raise ValueError(
+            f"additional_config.{_SPEC_KEY} 必须是 JSON 对象，当前为 {type(spec).__name__}"
+        )
+    return spec
 
 
-def _env_spec() -> Dict[str, Any]:
-    """兼容纯环境变量激活（供子进程与旧用法使用）。"""
-    return {
-        "tp": int(os.getenv("VLLM_MINMODEL_TP", "1")),
-        "ep": int(os.getenv("VLLM_MINMODEL_EP", "1")),
-    }
+def _spec_from_vllm_config(vllm_config: Any) -> Optional[Dict[str, Any]]:
+    return _spec_from(getattr(vllm_config, "additional_config", None))
 
 
 def _logical(spec: Dict[str, Any]) -> LogicalParallel:
@@ -55,21 +62,6 @@ def _logical(spec: Dict[str, Any]) -> LogicalParallel:
         pp=1,
         dp=1,
     )
-
-
-def _take_spec(engine_args: Any) -> Optional[Dict[str, Any]]:
-    """从 EngineArgs.additional_config 取出并移除 ``minmodel`` 段。"""
-    additional = getattr(engine_args, "additional_config", None)
-    if not isinstance(additional, dict):
-        return None
-    spec = additional.pop(_SPEC_KEY, None)
-    if spec is None:
-        return None
-    if not isinstance(spec, dict):
-        raise ValueError(
-            f"additional_config.{_SPEC_KEY} 必须是 JSON 对象，当前为 {type(spec).__name__}"
-        )
-    return spec
 
 
 def _materialize_model(engine_args: Any, spec: Dict[str, Any]) -> None:
@@ -121,20 +113,23 @@ def _apply_engine_args(engine_args: Any, spec: Dict[str, Any]) -> None:
 
 
 def _activate(spec: Dict[str, Any]) -> None:
-    """安装伪造并行域；同时写回环境变量，保证派生的 worker 进程一致。"""
+    """在当前进程安装伪造并行域。"""
     global _ACTIVE
     from . import fake_parallel
 
-    logical = _logical(spec)
+    # vLLM 自身的进程控制开关，与本插件的参数通道无关。
     os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
     os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
-    os.environ["VLLM_MINMODEL_ENABLE"] = "1"
-    os.environ["VLLM_MINMODEL_TP"] = str(logical.tp)
-    os.environ["VLLM_MINMODEL_EP"] = str(logical.ep)
-    fake_parallel.set_logical(logical)
+    fake_parallel.set_logical(_logical(spec))
     if not _ACTIVE:
         fake_parallel.install_hooks()
         _ACTIVE = True
+
+
+def _activate_from_vllm_config(vllm_config: Any) -> None:
+    spec = _spec_from_vllm_config(vllm_config)
+    if spec is not None:
+        _activate(spec)
 
 
 def _after_config(cfg: Any) -> None:
@@ -145,21 +140,85 @@ def _after_config(cfg: Any) -> None:
     sim._force_text_only(cfg)
 
 
+def _hook_worker_distributed_init() -> None:
+    """worker 进程在分布式初始化前，从 VllmConfig 里取 minmodel 段并激活。"""
+    try:
+        from vllm_ascend.worker.worker import NPUWorker
+
+        orig = NPUWorker._init_worker_distributed_environment
+        if not getattr(orig, "_minmodel_hooked", False):
+
+            def init_worker_distributed_environment(self):
+                _activate_from_vllm_config(getattr(self, "vllm_config", None))
+                return orig(self)
+
+            init_worker_distributed_environment._minmodel_hooked = True
+            NPUWorker._init_worker_distributed_environment = init_worker_distributed_environment
+    except Exception:  # noqa: BLE001 - 非 Ascend 环境或版本差异时降级
+        pass
+
+    try:
+        import vllm.v1.worker.gpu_worker as gpu_worker
+
+        orig_fn = gpu_worker.init_worker_distributed_environment
+        if not getattr(orig_fn, "_minmodel_hooked", False):
+
+            def hook(vllm_config, *args, **kwargs):
+                _activate_from_vllm_config(vllm_config)
+                return orig_fn(vllm_config, *args, **kwargs)
+
+            hook._minmodel_hooked = True
+            gpu_worker.init_worker_distributed_environment = hook
+            for mod in list(sys.modules.values()):
+                if getattr(mod, "init_worker_distributed_environment", None) is orig_fn:
+                    setattr(mod, "init_worker_distributed_environment", hook)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _hook_ascend_config() -> None:
+    """绕过 vllm-ascend 对 additional_config 未知键的校验（minmodel 段由本插件消费）。"""
+    try:
+        from vllm_ascend import ascend_config
+
+        orig = ascend_config.init_ascend_config
+        if getattr(orig, "_minmodel_hooked", False):
+            return
+
+        def init_ascend_config(vllm_config):
+            additional = getattr(vllm_config, "additional_config", None)
+            hidden = None
+            if isinstance(additional, dict):
+                hidden = additional.pop(_SPEC_KEY, None)
+            try:
+                return orig(vllm_config)
+            finally:
+                if hidden is not None:
+                    additional[_SPEC_KEY] = hidden
+
+        init_ascend_config._minmodel_hooked = True
+        ascend_config.init_ascend_config = init_ascend_config
+        # 各模块可能已经 from-import 过原函数，逐个替换。
+        for mod in list(sys.modules.values()):
+            if getattr(mod, "init_ascend_config", None) is orig:
+                setattr(mod, "init_ascend_config", init_ascend_config)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def register() -> None:
     from vllm.engine.arg_utils import EngineArgs
+
+    _hook_ascend_config()
+    _hook_worker_distributed_init()
 
     if not getattr(EngineArgs, "_minmodel_hooked", False):
         orig_create_engine_config = EngineArgs.create_engine_config
 
         def create_engine_config(self, *args, **kwargs):
-            spec = _take_spec(self)
-            env_only = spec is None
-            if env_only and _env_active():
-                # 纯环境变量激活：只做逻辑分片，不改写用户的其余配置。
-                spec = _env_spec()
+            spec = _spec_from(getattr(self, "additional_config", None))
             if spec is not None:
-                if not env_only:
-                    _apply_engine_args(self, spec)
+                _apply_engine_args(self, spec)
                 _activate(spec)
             cfg = orig_create_engine_config(self, *args, **kwargs)
             if spec is not None:
@@ -168,7 +227,3 @@ def register() -> None:
 
         EngineArgs.create_engine_config = create_engine_config
         EngineArgs._minmodel_hooked = True
-
-    # worker 进程不会构造 EngineArgs，靠环境变量在这里直接装上伪造域。
-    if _env_active():
-        _activate(_env_spec())

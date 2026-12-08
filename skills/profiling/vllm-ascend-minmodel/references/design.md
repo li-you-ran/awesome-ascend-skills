@@ -68,10 +68,10 @@ A5 版本（vllm-ascend v0.32 / vLLM 0.32）在通用并行初始化之外还有
 
 时序要点：
 
-- `additional_config` 是 vLLM 自带的 `VllmConfig.additional_config`；`minmodel` 段取出后立即移除，避免 vllm-ascend 把它当未知键校验。
+- `additional_config` 是 vLLM 自带的 `VllmConfig.additional_config`；`minmodel` 段会原样跟随配置传到 worker。vllm-ascend 的 `init_ascend_config()` 用 `extra="forbid"` 校验该字典，插件把它包一层：调用期间临时摘掉 `minmodel`，返回前再放回，既不触发未知键报错，又保证 worker 还能读到。
 - 并行初始化发生在 engine 创建阶段（`create_engine_config` 之后），因此在这一步安装伪造 group 一定早于 `initialize_model_parallel()` / `init_ascend_model_parallel()`。
-- worker 进程不会构造 EngineArgs；激活时把 TP/EP 写回 `VLLM_MINMODEL_*` 环境变量，worker 里的 `register()` 看到后直接安装伪造 group。
-- 不带参数时只多一层无副作用的函数包装，对正常业务零影响。
+- worker 进程不构造 EngineArgs：插件把 `NPUWorker._init_worker_distributed_environment()`（以及上游的 `init_worker_distributed_environment()`）包一层，在真正的分布式初始化前从 `self.vllm_config.additional_config` 取出 `minmodel` 段，安装伪造 group。
+- 不带参数时只多几层无副作用的函数包装，对正常业务零影响。
 
 ## 6. 版本适配
 
