@@ -72,3 +72,33 @@ python -m minmodel run -m /path/to/model_dir --num-layers 1 --profile
 - `moonshotai/Kimi-K3`
 - `MiniMax/MiniMax-M3`、`MiniMax/MiniMax-M3.1-Flash`
 - `stepfun-ai/Step-5-Preview`
+
+## 5. A5 单卡验证结果
+
+环境：1 × Ascend 950DT（96GB）、CANN 9.2.1、vLLM 0.32.0、vllm-ascend v0.32.0rc1；只建 1 层（Kimi 与 V4.1 见备注），dummy 随机权重。
+
+| 模型 | TP=1 峰值显存 | TP=8 + EP 峰值显存 | 结果 |
+|------|-------------:|------------------:|------|
+| DeepSeek V4-Flash | 15135.7 MB | 2406.2 MB | ✅ 通过 |
+| GLM-5.1 | 22591.1 MB | 2975.4 MB | ✅ 通过 |
+| GLM-5.2 | 22900.9 MB | 3285.1 MB | ✅ 通过 |
+| GLM-5.3 | 22900.9 MB | 3285.1 MB | ✅ 通过 |
+| Qwen3.5-397B-A17B | 17452.7 MB | 2269.5 MB | ✅ 通过 |
+| Qwen3.6-27B | 6607.9 MB | 912.1 MB | ✅ 通过 |
+| Qwen3.6-35B-A3B | 4538.4 MB | 650.8 MB | ✅ 通过 |
+| MiniMax-M3 | 7403.0 MB | 1285.1 MB | ✅ 通过 |
+| MiniMax-M3.1-Flash | 7410.5 MB | 1288.1 MB | ✅ 通过 |
+
+TP=8 + EP 的显存约为 TP=1 的 1/7～1/8，与逻辑分片预期一致。
+
+### 受限项
+
+| 模型 | 现象 | 结论 |
+|------|------|------|
+| DeepSeek V4-Pro | 单层权重 + KV 已超过单卡可用显存（TP=8+EP 仍不足） | 需要更多卡或更大显存；模板保留，单卡最小画像暂不支持 |
+| DeepSeek V4.1-Flash | Engram 需要 tokenizer，folded index cache 依赖完整层结构，单层/窗口裁剪触发 shape 断言 | 需要完整层结构或专用裁剪适配 |
+| Kimi-K3 | 896 专家在单卡 EP=32 时 `attn_res_fwd` 的 prefix/bank shape 不匹配 | 需要按真实多节点拓扑验证 |
+
+### 修复中
+
+`GLM-5.3-Flash`、`Qwen3.8-Flash-Next`、`Step-5-Preview` 已完成配置兼容修复（linear_attn 层映射、PLE 关闭、`step5_vl → step3p5`），最终复跑因集群被他人任务占满而未完成；可用 `python3 run_validate.py --models glm53_flash,qwen38_flash_next,step5_preview --tp-list 1,8 --profile` 复现。

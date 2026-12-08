@@ -22,6 +22,23 @@ def _force_text_only(cfg) -> None:
             ModelConfig._minmodel_text_patched = True
     except Exception:
         pass
+    try:
+        from vllm.v1.worker.gpu_model_runner import GPUModelRunner
+
+        if not getattr(GPUModelRunner, "_minmodel_mamba_patched", False):
+            orig_mamba = GPUModelRunner._get_mamba_bufs
+
+            def safe_mamba(self):
+                try:
+                    return orig_mamba(self)
+                except AssertionError:
+                    # 裁剪后可能只剩 full-attention 层，此时不需要 Mamba buffer。
+                    return None
+
+            GPUModelRunner._get_mamba_bufs = safe_mamba
+            GPUModelRunner._minmodel_mamba_patched = True
+    except Exception:
+        pass
 
 
 def patch_engine_config(logical: LogicalParallel) -> None:
@@ -72,8 +89,8 @@ def run(
     profile_dir: Optional[str] = None,
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    if logical.tp != 1 or logical.ep != 1:
-        raise ValueError("当前版本仅支持单卡 tp=1；逻辑分片见后续版本")
+    fake_parallel.set_logical(logical)
+    fake_parallel.install_hooks()
     patch_engine_config(logical)
 
     from vllm import LLM, SamplingParams
@@ -97,6 +114,7 @@ def run(
         max_model_len=max_model_len,
         max_num_batched_tokens=max_model_len,
         max_num_seqs=1,
+        block_size=128,
         num_gpu_blocks_override=8,
         gpu_memory_utilization=0.9,
         enforce_eager=True,

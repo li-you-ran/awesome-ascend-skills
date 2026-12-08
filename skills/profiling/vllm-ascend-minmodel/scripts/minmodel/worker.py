@@ -9,7 +9,7 @@ import traceback
 from pathlib import Path
 
 from . import templates
-from .sim import LogicalParallel
+from .fake_parallel import LogicalParallel
 
 
 def main() -> int:

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vllm-ascend-minmodel"
+version = "0.1.0"
+description = "Minimal-cost model construction and profiling for vLLM Ascend on a single NPU"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.entry-points."vllm.general_plugins"]
+minmodel = "minmodel.plugin:register"
+
+[tool.setuptools]
+package-dir = {"" = "scripts"}
+packages = ["minmodel"]

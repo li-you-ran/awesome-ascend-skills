@@ -63,7 +63,7 @@ python -m minmodel analyze minmodel_runs/qwen36_27b_xxx/profiler --top-n 30
 
 建议对比方式：
 
-- 同一模型、同一 `--num-layers`，对比不同层型的算子构成。
+- 同一模型、同一 `--num-layers`，只改 `--tp`，观察单卡算子耗时是否按分片下降。
 - 同一模型、不同 `--layer-index`，对比 dense / MoE / linear attention 层的算子构成。
 - 与真实多卡 profiling 对比时，只比较计算类算子；HCCL 通信算子在单卡模拟中不会出现。
 

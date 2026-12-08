@@ -45,10 +45,13 @@ python -m minmodel run -m qwen36_27b --num-layers 1
 # 3. 采集 profiling 并输出 top 算子
 python -m minmodel run -m qwen36_27b --num-layers 1 --profile
 
-# 4. 指定层型（按 config 的 layer_types / moe 层表选择）
+# 4. 单卡逻辑 TP=8 + EP=8 分片模拟（仍只用一张卡）
+python -m minmodel run -m deepseek_v4_flash --num-layers 1 --tp 8 --ep --profile
+
+# 5. 指定层型（按 config 的 layer_types / moe 层表选择）
 python -m minmodel run -m qwen36_27b --layer-index 4 --profile
 
-# 5. 分析已有 profiling 目录
+# 6. 分析已有 profiling 目录
 python -m minmodel analyze minmodel_runs/qwen36_27b_xxx/profiler
 ```
 
@@ -64,8 +67,8 @@ python -m minmodel analyze minmodel_runs/qwen36_27b_xxx/profiler
 
 ## 关键限制
 
-- 当前版本只做单卡 `tp=1` 建图；多卡逻辑分片在后续版本提供。
-- 单卡模式**不含真实 HCCL 通信**，端到端时间偏乐观；结论用于算子画像和单卡算力/访存归因，不用于对外吞吐 benchmark。
+- 单卡模拟**不含真实 HCCL 通信**，端到端时间偏乐观；结论用于算子画像和单卡算力/访存归因，不用于对外吞吐 benchmark。
+- EP 的 token 分发为近似：权重按 EP 分片，但 all-to-all 分发不执行，MoE 专家计算量会偏高。
 - 多模态模型默认只画像语言主干；视觉塔按 config 正常构建，但不会喂真实图片。
 - 融合通算算子（MC2 / FlashComm）在模拟模式下被显式关闭，避免伪造通信域。
 
@@ -86,8 +89,20 @@ python -m minmodel analyze minmodel_runs/qwen36_27b_xxx/profiler
 python -m minmodel run -m /path/to/model_dir --num-layers 1 --profile
 ```
 
+## 作为 vLLM 插件安装（可选）
+
+`pyproject.toml` 提供 `vllm.general_plugins` 入口。安装后设置环境变量即可让普通 vLLM 进程也使用逻辑分片：
+
+```bash
+pip install -e .
+export VLLM_MINMODEL_ENABLE=1
+export VLLM_MINMODEL_TP=8
+export VLLM_MINMODEL_EP=8
+```
+
 ## 相关文档
 
+- [references/design.md](references/design.md)：逻辑分片实现、版本适配与保真度边界
 - [references/models.md](references/models.md)：A5 支持模型矩阵、模板字段与新增模型方法
 - [references/profiling.md](references/profiling.md)：profiling 采集、top 算子解读与排障
 

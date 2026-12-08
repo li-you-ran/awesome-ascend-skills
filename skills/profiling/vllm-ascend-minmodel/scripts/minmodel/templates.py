@@ -104,6 +104,9 @@ def _prune_layer_refs(
             if key == "engram_layer_ids":
                 # Engram 需要额外 tokenizer；最小模型画像时关闭，避免强依赖权重目录。
                 text[key] = []
+            elif key == "ple_layer_ids":
+                # PLE 层索引是 1-based，且至少有一个元素。
+                text[key] = [1] if value else []
             else:
                 kept = [x - offset for x in value if offset <= x < offset + n]
                 # kv_source/index_source 等字段不能为空，模型会对它取 max()。
@@ -118,6 +121,20 @@ def _prune_layer_refs(
             and key != "compress_ratios"
         ):
             text[key] = value[offset : offset + n]
+
+    # linear_attn_config 里还嵌套了 full_attn_layers / kda_layers 等层索引。
+    lac = text.get("linear_attn_config")
+    if isinstance(lac, dict):
+        for key, value in list(lac.items()):
+            if isinstance(value, list) and all(isinstance(x, int) for x in value):
+                lac[key] = [x - offset for x in value if offset <= x < offset + n]
+        kda = lac.get("kda_layers")
+        full = lac.get("full_attn_layers")
+        if isinstance(kda, list) and isinstance(full, list) and (kda or full):
+            if not kda and full:
+                text["layer_types"] = ["full_attention"] * n
+            elif kda and not full:
+                text["layer_types"] = ["linear_attention"] * n
 
     # engram 的 layer_ids 与 num_embeddings 必须等长。
     if isinstance(text.get("engram_layer_ids"), list):
@@ -186,13 +203,19 @@ def materialize(
 
     # 多模态 config 的 layer_types 在 text_config 内，但 vLLM 的 is_hybrid 读顶层；
     # 必须同步，否则裁剪掉 Mamba 层后 runner 仍会去找 Mamba buffer。
-    if cfg is not text and isinstance(text.get("layer_types"), list):
-        cfg["layer_types"] = list(text["layer_types"])
-        if "full_attention_interval" in text:
-            cfg["full_attention_interval"] = text["full_attention_interval"]
+    if cfg is not text:
+        cfg["num_hidden_layers"] = text.get("num_hidden_layers")
+        if isinstance(text.get("layer_types"), list):
+            cfg["layer_types"] = list(text["layer_types"])
+            if "full_attention_interval" in text:
+                cfg["full_attention_interval"] = text["full_attention_interval"]
 
     if dtype:
         text["dtype"] = dtype
+    # Step-5 的官方 config 使用 step5_vl，vLLM 侧注册名是 step3p5 家族。
+    if cfg.get("model_type") in ("step5_vl", "step3p5"):
+        cfg["model_type"] = "step3p5"
+        text["model_type"] = "step3p5"
     cfg.setdefault("model_type", text.get("model_type"))
 
     out = Path(out_dir)

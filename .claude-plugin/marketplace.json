@@ -1094,7 +1094,7 @@
     },
     {
       "name": "vllm-ascend-minmodel",
-      "description": "在单张空闲昇腾 NPU 上不下载权重、按模型 config 直接构造最小 vLLM-Ascend 模型，用于最小开销性能穿刺、torch_npu profiling 采集与 top 算子分析。支持按层裁剪、指定层型，并按 4 卡块自动等待空闲卡、不打断他人任务。触发关键词：性能穿刺、最小模型、随机权重、不下载权重、profiling、top算子、vllm-ascend、单卡模拟、A5、950DT。",
+      "description": "在单张空闲昇腾 NPU 上不下载权重、按模型 config 直接构造最小 vLLM-Ascend 模型，用于最小开销性能穿刺、torch_npu profiling 采集与 top 算子分析。支持按层裁剪、指定层型、单卡逻辑 TP/EP 分片模拟，并按 4 卡块自动等待空闲卡、不打断他人任务。触发关键词：性能穿刺、最小模型、随机权重、不下载权重、profiling、top算子、vllm-ascend、单卡模拟、A5、950DT。",
       "source": "./skills/profiling/vllm-ascend-minmodel",
       "category": "profiling",
       "categories": [
